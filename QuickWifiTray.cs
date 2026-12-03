@@ -21,7 +21,7 @@ namespace QuickWifiTray
         private static Mutex _mutex;
 
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
             bool createdNew;
             _mutex = new Mutex(true, "Global\\QuickWifiTray_SingleInstance_Mutex", out createdNew);
@@ -30,9 +30,19 @@ namespace QuickWifiTray
                 return;
             }
 
+            bool launchedAtStartup = false;
+            if (args != null)
+            {
+                foreach (string a in args)
+                {
+                    if (string.Equals(a, "--startup", StringComparison.OrdinalIgnoreCase))
+                        launchedAtStartup = true;
+                }
+            }
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new TrayAppContext());
+            Application.Run(new TrayAppContext(launchedAtStartup));
         }
     }
 
@@ -290,10 +300,17 @@ namespace QuickWifiTray
         private Icon _currentIcon;
         private ManageForm _manageForm;
 
-        public TrayAppContext()
+        public TrayAppContext(bool launchedAtStartup = false)
         {
             _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
             _config = AppConfig.Load();
+
+            // On Windows restart / startup, always resume from any previous Pause
+            if (launchedAtStartup && _config.Paused)
+            {
+                _config.Paused = false;
+                _config.Save();
+            }
 
             _menu = new ContextMenuStrip();
             _boldFont = new Font(_menu.Font, FontStyle.Bold);
@@ -320,6 +337,22 @@ namespace QuickWifiTray
             {
                 _refreshTimer.Start();
                 RefreshStatusAsync();
+
+                if (launchedAtStartup && !string.IsNullOrEmpty(_config.PrimaryFavorite))
+                {
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        Thread.Sleep(3000); // Wait briefly for Wi-Fi adapter after sign-in
+                        if (_config.Paused) return;
+                        string ssid, state;
+                        WifiHelper.GetCurrentConnection(out ssid, out state);
+                        if (!ssid.Equals(_config.PrimaryFavorite, StringComparison.OrdinalIgnoreCase) &&
+                            WifiHelper.IsNetworkVisible(_config.PrimaryFavorite))
+                        {
+                            SwitchToNetwork(_config.PrimaryFavorite, false);
+                        }
+                    });
+                }
             }
             TrimMemory();
         }
@@ -781,7 +814,7 @@ namespace QuickWifiTray
                 {
                     if (key == null) return;
                     if (enable)
-                        key.SetValue(RunValueName, "\"" + Application.ExecutablePath + "\"");
+                        key.SetValue(RunValueName, "\"" + Application.ExecutablePath + "\" --startup");
                     else
                         key.DeleteValue(RunValueName, false);
                 }
