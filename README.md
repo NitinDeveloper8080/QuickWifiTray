@@ -12,6 +12,7 @@ Built for anyone who wakes their laptop from sleep or needs to switch back to a 
 - **Favourite Networks Manager**: Add or remove saved Windows Wi-Fi profiles (or type any SSID manually) and choose your **★ Primary** 1-click network.
 - **Live IPv4 & 1-Click IP Copy**: Hover over the tray icon or right-click to view your connected SSID and IPv4 address. Click the status line in the menu to copy your IPv4 address to the clipboard.
 - **Smart Auto-Switch on Wake**: Optionally reconnects to your **★ Primary** Wi-Fi when your PC wakes from sleep — **only if that network is in range**, so if you are at another location it leaves your current Wi-Fi untouched.
+- **Pause / Start Control**: Right-click and choose **⏸ Pause / Stop** anytime to halt background polling, wake auto-switching, and accidental left-click switches when you don't want interruptions; click **▶ Start / Resume** whenever you're ready again.
 - **Start with Windows**: Optional toggle to launch automatically in the system tray on sign-in.
 - **Zero Dependencies & Zero Telemetry**: Pure C# WinForms compiled against `.NET Framework 4.0` (built into Windows 10 & 11). Settings are stored locally in `%APPDATA%\QuickWifiTray\config.ini`.
 

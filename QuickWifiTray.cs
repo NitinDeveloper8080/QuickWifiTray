@@ -42,6 +42,7 @@ namespace QuickWifiTray
         public string PrimaryFavorite = "";
         public bool AutoSwitchOnWake = false;
         public bool ShowNotifications = true;
+        public bool Paused = false;
 
         private static string ConfigDir
         {
@@ -79,6 +80,8 @@ namespace QuickWifiTray
                         cfg.AutoSwitchOnWake = val.Equals("true", StringComparison.OrdinalIgnoreCase);
                     else if (key == "ShowNotifications")
                         cfg.ShowNotifications = !val.Equals("false", StringComparison.OrdinalIgnoreCase);
+                    else if (key == "Paused")
+                        cfg.Paused = val.Equals("true", StringComparison.OrdinalIgnoreCase);
                     else if (key == "Favorite" && !string.IsNullOrEmpty(val))
                     {
                         if (!cfg.Favorites.Contains(val))
@@ -105,6 +108,7 @@ namespace QuickWifiTray
                 sb.AppendLine("Primary=" + (PrimaryFavorite ?? ""));
                 sb.AppendLine("AutoSwitchOnWake=" + (AutoSwitchOnWake ? "true" : "false"));
                 sb.AppendLine("ShowNotifications=" + (ShowNotifications ? "true" : "false"));
+                sb.AppendLine("Paused=" + (Paused ? "true" : "false"));
                 foreach (string fav in Favorites)
                 {
                     if (!string.IsNullOrWhiteSpace(fav))
@@ -305,11 +309,18 @@ namespace QuickWifiTray
 
             _refreshTimer = new System.Windows.Forms.Timer { Interval = 10000 };
             _refreshTimer.Tick += (s, e) => RefreshStatusAsync();
-            _refreshTimer.Start();
 
             SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
 
-            RefreshStatusAsync();
+            if (_config.Paused)
+            {
+                UpdateIconState("paused", "");
+            }
+            else
+            {
+                _refreshTimer.Start();
+                RefreshStatusAsync();
+            }
             TrimMemory();
         }
 
@@ -325,6 +336,7 @@ namespace QuickWifiTray
 
         private void SystemEvents_PowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
+            if (_config.Paused) return;
             if (e.Mode == PowerModes.Resume && _config.AutoSwitchOnWake && !string.IsNullOrEmpty(_config.PrimaryFavorite))
             {
                 ThreadPool.QueueUserWorkItem(_ =>
@@ -347,6 +359,13 @@ namespace QuickWifiTray
         {
             if (e.Button == MouseButtons.Left)
             {
+                if (_config.Paused)
+                {
+                    _trayIcon.ShowBalloonTip(1800, "QuickWifiTray (Paused)",
+                        "Right-click the tray icon and choose Start / Resume to enable switching.",
+                        ToolTipIcon.Info);
+                    return;
+                }
                 if (string.IsNullOrEmpty(_config.PrimaryFavorite))
                 {
                     OpenManageDialog();
@@ -362,6 +381,13 @@ namespace QuickWifiTray
         {
             if (_isSwitching || string.IsNullOrWhiteSpace(profileName))
                 return;
+
+            if (_config.Paused)
+            {
+                _config.Paused = false;
+                _config.Save();
+                _refreshTimer.Start();
+            }
 
             _isSwitching = true;
             _uiContext.Post(_ => UpdateIconState("switching", profileName), null);
@@ -431,7 +457,7 @@ namespace QuickWifiTray
 
         private void RefreshStatusAsync()
         {
-            if (_isSwitching) return;
+            if (_isSwitching || _config.Paused) return;
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -453,7 +479,13 @@ namespace QuickWifiTray
             Color color;
             string tooltip;
 
-            if (state == "switching")
+            bool isPaused = (state == "paused" || _config.Paused);
+            if (isPaused)
+            {
+                color = Color.FromArgb(148, 163, 184); // Muted Slate
+                tooltip = "QuickWifiTray (Paused)\nRight-click -> Start / Resume";
+            }
+            else if (state == "switching")
             {
                 color = Color.FromArgb(245, 158, 11); // Amber
                 tooltip = "Switching to " + ssid + "...";
@@ -479,7 +511,7 @@ namespace QuickWifiTray
 
             _trayIcon.Text = tooltip;
 
-            Icon newIcon = CreateWifiIcon(color);
+            Icon newIcon = CreateWifiIcon(color, isPaused);
             Icon oldIcon = _currentIcon;
             _currentIcon = newIcon;
             _trayIcon.Icon = newIcon;
@@ -490,7 +522,7 @@ namespace QuickWifiTray
             }
         }
 
-        private static Icon CreateWifiIcon(Color arcColor)
+        private static Icon CreateWifiIcon(Color arcColor, bool isPaused = false)
         {
             using (var bmp = new Bitmap(32, 32))
             using (var g = Graphics.FromImage(bmp))
@@ -528,19 +560,30 @@ namespace QuickWifiTray
                     g.FillEllipse(dotBrush, 14.0f, 20.5f, 4.0f, 4.0f);
                 }
 
-                // Small lightning bolt accent in bottom-right corner for "Quick Switch"
-                var bolt = new PointF[]
+                if (isPaused)
                 {
-                    new PointF(24.5f, 17.5f),
-                    new PointF(21.0f, 22.5f),
-                    new PointF(23.5f, 22.5f),
-                    new PointF(21.5f, 27.5f),
-                    new PointF(26.5f, 21.5f),
-                    new PointF(24.0f, 21.5f)
-                };
-                using (var boltBrush = new SolidBrush(Color.FromArgb(250, 204, 21)))
+                    using (var pauseBrush = new SolidBrush(Color.FromArgb(245, 158, 11)))
+                    {
+                        g.FillRectangle(pauseBrush, 20.5f, 18.5f, 3.0f, 8.5f);
+                        g.FillRectangle(pauseBrush, 25.0f, 18.5f, 3.0f, 8.5f);
+                    }
+                }
+                else
                 {
-                    g.FillPolygon(boltBrush, bolt);
+                    // Small lightning bolt accent in bottom-right corner for "Quick Switch"
+                    var bolt = new PointF[]
+                    {
+                        new PointF(24.5f, 17.5f),
+                        new PointF(21.0f, 22.5f),
+                        new PointF(23.5f, 22.5f),
+                        new PointF(21.5f, 27.5f),
+                        new PointF(26.5f, 21.5f),
+                        new PointF(24.0f, 21.5f)
+                    };
+                    using (var boltBrush = new SolidBrush(Color.FromArgb(250, 204, 21)))
+                    {
+                        g.FillPolygon(boltBrush, bolt);
+                    }
                 }
 
                 IntPtr hIcon = bmp.GetHicon();
@@ -570,7 +613,12 @@ namespace QuickWifiTray
             }
 
             string ip = (_lastState == "connected") ? WifiHelper.GetWifiIPv4() : "";
-            if (_lastState == "connected" && !string.IsNullOrEmpty(_lastSsid))
+            if (_config.Paused)
+            {
+                var statusItem = new ToolStripMenuItem("Status: Paused (No Interruptions)") { Enabled = false };
+                _menu.Items.Add(statusItem);
+            }
+            else if (_lastState == "connected" && !string.IsNullOrEmpty(_lastSsid))
             {
                 string statusText = "Connected: " + _lastSsid + (string.IsNullOrEmpty(ip) ? "" : " [" + ip + "]  (Click to copy IP)");
                 var statusItem = new ToolStripMenuItem(statusText);
@@ -598,6 +646,28 @@ namespace QuickWifiTray
                 var statusItem = new ToolStripMenuItem("Wi-Fi: Disconnected") { Enabled = false };
                 _menu.Items.Add(statusItem);
             }
+            _menu.Items.Add(new ToolStripSeparator());
+
+            var pauseResumeItem = new ToolStripMenuItem(_config.Paused ? "▶ Start / Resume" : "⏸ Pause / Stop");
+            if (_config.Paused)
+                pauseResumeItem.Font = _boldFont;
+            pauseResumeItem.Click += (s, e) =>
+            {
+                _config.Paused = !_config.Paused;
+                _config.Save();
+                if (_config.Paused)
+                {
+                    _refreshTimer.Stop();
+                    UpdateIconState("paused", "");
+                    TrimMemory();
+                }
+                else
+                {
+                    _refreshTimer.Start();
+                    RefreshStatusAsync();
+                }
+            };
+            _menu.Items.Add(pauseResumeItem);
             _menu.Items.Add(new ToolStripSeparator());
 
             if (_config.Favorites.Count == 0)
